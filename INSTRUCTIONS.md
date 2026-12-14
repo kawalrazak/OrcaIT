@@ -167,18 +167,20 @@ confirm with `docker volume ls`.)
 
 ---
 
-## 6. TLS (recommended before going live)
+## 6. TLS & Automatic Renewal
 
-Two options:
+Automatic renewal is built into `docker-compose.yml`:
 
-1. **Terminate TLS at nginx (Certbot).** Obtain certs on the host, mount them into
-   the nginx container (uncomment the `443` port and `./nginx/certs` volume in
-   `docker-compose.yml`), and add a `listen 443 ssl;` server block with
-   `ssl_certificate` / `ssl_certificate_key` plus an HTTP→HTTPS redirect.
+- Every HTTP (`:80`) server block in `nginx/nginx.conf` serves `/.well-known/acme-challenge/` from `/var/www/certbot`.
+- The `certbot` container runs `certbot renew --webroot -w /var/www/certbot` every 12 hours (Let's Encrypt renews certificates automatically once <= 30 days remain).
+- The `nginx` container runs `nginx -t && nginx -s reload` every 6 hours so renewed certificates are picked up with zero downtime.
+- `.github/workflows/ssl-monitor.yml` checks all domains daily and fails (notifying via GitHub) if any certificate has fewer than 21 days remaining or fails TLS verification.
 
-2. **Terminate TLS at an AWS ALB / CloudFront** in front of the instance, keeping
-   this nginx as the plain-HTTP origin on port 80. Simplest if you already use AWS
-   certificates (ACM).
+To renew immediately and verify auto-renewal on the VPS:
+```bash
+git pull
+bash scripts/renew-ssl.sh
+```
 
 ---
 

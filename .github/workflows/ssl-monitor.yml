@@ -1,0 +1,62 @@
+name: SSL Certificate Monitor
+
+on:
+  schedule:
+    # Run daily at 00:00 UTC (10:00 / 11:00 AEST/AEDT)
+    - cron: '0 0 * * *'
+  workflow_dispatch:
+
+jobs:
+  check-ssl:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check TLS validity and expiry (>= 21 days remaining)
+        shell: bash
+        run: |
+          set -euo pipefail
+          MIN_DAYS=21
+          MIN_SECONDS=$((MIN_DAYS * 86400))
+          DOMAINS=(
+            "orcait.com.au"
+            "www.orcait.com.au"
+            "crm.orcait.com.au"
+            "a-tautoservices.com"
+            "www.a-tautoservices.com"
+            "ymkrentals.com.au"
+            "www.ymkrentals.com.au"
+          )
+
+          FAILED=0
+          for domain in "${DOMAINS[@]}"; do
+            echo "Checking ${domain}..."
+            output=$(timeout 15 openssl s_client -servername "${domain}" -connect "${domain}:443" -verify_return_error </dev/null 2>&1 || true)
+
+            if ! echo "${output}" | grep -q "BEGIN CERTIFICATE"; then
+              echo "::error::${domain} — failed to retrieve TLS certificate"
+              echo "${output}"
+              FAILED=1
+              continue
+            fi
+
+            if ! echo "${output}" | grep -q "Verify return code: 0 (ok)"; then
+              verify_line=$(echo "${output}" | grep "Verify return code:" || echo "unknown verification error")
+              echo "::error::${domain} — TLS verification failed (${verify_line})"
+              FAILED=1
+              continue
+            fi
+
+            cert=$(echo "${output}" | sed -n '/-----BEGIN CERTIFICATE-----/,/-----END CERTIFICATE-----/p')
+            end_date=$(echo "${cert}" | openssl x509 -noout -enddate | cut -d= -f2)
+            end_epoch=$(date -d "${end_date}" +%s)
+            now_epoch=$(date +%s)
+            days_left=$(( (end_epoch - now_epoch) / 86400 ))
+
+            if ! echo "${cert}" | openssl x509 -noout -checkend "${MIN_SECONDS}" > /dev/null; then
+              echo "::error::${domain} — certificate expires in ${days_left} days (${end_date}), below ${MIN_DAYS}-day threshold!"
+              FAILED=1
+            else
+              echo "  OK: ${domain} valid for ${days_left} days (expires ${end_date})"
+            fi
+          done
+
+          exit "${FAILED}"

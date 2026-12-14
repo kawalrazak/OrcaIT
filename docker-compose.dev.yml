@@ -14,3 +14,7 @@ services:
       - "127.0.0.1:8080:80"
     volumes:
       - ./nginx/nginx.dev.conf:/etc/nginx/nginx.conf:ro
+
+  certbot:
+    profiles:
+      - production

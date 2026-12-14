@@ -103,6 +103,33 @@ services:
     volumes:
       - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
       - /etc/letsencrypt:/etc/letsencrypt:ro
+      - /var/www/certbot:/var/www/certbot:ro
+    # Gracefully reload every 6h so renewed TLS certs are picked up with zero downtime.
+    command:
+      - /bin/sh
+      - -c
+      - |
+        (while :; do sleep 21600; nginx -t && nginx -s reload; done) &
+        exec nginx -g "daemon off;"
+    restart: unless-stopped
+
+  certbot:
+    image: certbot/certbot:latest
+    depends_on:
+      - nginx
+    volumes:
+      - /etc/letsencrypt:/etc/letsencrypt
+      - /var/www/certbot:/var/www/certbot
+    entrypoint: ["/bin/sh", "-c"]
+    # Check renewals twice daily via HTTP-01 webroot (Let's Encrypt renews at <=30 days left).
+    command:
+      - |
+        trap exit TERM
+        sleep 10 & wait $$!
+        while :; do
+          certbot renew --webroot -w /var/www/certbot --non-interactive || true
+          sleep 43200 & wait $$!
+        done
     restart: unless-stopped
 
 volumes:
