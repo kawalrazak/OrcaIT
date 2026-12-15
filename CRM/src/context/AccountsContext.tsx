@@ -154,7 +154,7 @@ export function AccountsProvider({ children }: { children: ReactNode }) {
       /* Use the current access token. */
     }
     if (!keycloak.token) return;
-    const response = await fetch('/api/users', {
+    const response = await fetch('/api/staff', {
       headers: { Authorization: `Bearer ${keycloak.token}` },
     });
     if (!response.ok) return;

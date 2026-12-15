@@ -182,7 +182,7 @@ export function createKeycloakAdmin() {
     return error;
   }
 
-  async function verifyAdministrator(authorization) {
+  async function verifySignedIn(authorization) {
     const token = String(authorization || '').replace(/^Bearer\s+/i, '').trim();
     if (!base) throw authError('Keycloak is not configured.', 503);
     if (!token) throw authError('No sign-in token was sent.', 401);
@@ -195,15 +195,26 @@ export function createKeycloakAdmin() {
     const jwk = keys.find((key) => key.kid && key.kid === header?.kid) || keys.find((key) => key.kty === 'RSA');
     if (!jwk || !signatureValid(token, jwk)) throw authError('Sign-in token was rejected.', 401);
     const roles = payload.realm_access?.roles || [];
-    if (!roles.includes('administrator')) throw authError('This account does not have the administrator role.', 403);
+    if (!roles.some((role) => CRM_ROLES.includes(role))) {
+      throw authError('This account does not have a CRM role.', 403);
+    }
     return {
       id: payload.sub || '',
       username: payload.preferred_username || '',
+      roles,
       name:
         [payload.given_name, payload.family_name].filter(Boolean).join(' ') ||
         payload.preferred_username ||
         '',
     };
+  }
+
+  async function verifyAdministrator(authorization) {
+    const actor = await verifySignedIn(authorization);
+    if (!actor.roles.includes('administrator')) {
+      throw authError('This account does not have the administrator role.', 403);
+    }
+    return actor;
   }
 
   async function roleRep(name) {
@@ -251,6 +262,52 @@ export function createKeycloakAdmin() {
       throw error;
     }
     return response.json();
+  }
+
+  let phoneProfileEnsured = false;
+
+  async function ensurePhoneProfileAttribute() {
+    if (phoneProfileEnsured) return true;
+    const response = await adminFetch('/users/profile');
+    if (!response.ok) return false;
+    const profile = await response.json();
+    const attributes = Array.isArray(profile.attributes) ? profile.attributes : [];
+    if (attributes.some((attr) => attr?.name === 'phone')) {
+      phoneProfileEnsured = true;
+      return true;
+    }
+
+    const updatedProfile = {
+      ...profile,
+      attributes: [
+        ...attributes,
+        {
+          name: 'phone',
+          displayName: 'Phone Number',
+          validations: {},
+          annotations: {},
+          permissions: {
+            view: ['admin', 'user'],
+            edit: ['admin', 'user'],
+          },
+          multivalued: false,
+        },
+      ],
+    };
+
+    const saved = await adminFetch('/users/profile', {
+      method: 'PUT',
+      body: JSON.stringify(updatedProfile),
+    });
+    if (!saved.ok) {
+      const error = new Error(
+        await errorMessage(saved, 'Could not enable phone numbers in Keycloak User Profile.'),
+      );
+      error.status = saved.status;
+      throw error;
+    }
+    phoneProfileEnsured = true;
+    return true;
   }
 
   async function ensureUsernameEditable() {
@@ -358,6 +415,8 @@ export function createKeycloakAdmin() {
       throw error;
     }
 
+    await ensurePhoneProfileAttribute();
+
     const body = {
       username,
       firstName,
@@ -393,8 +452,9 @@ export function createKeycloakAdmin() {
       throw error;
     }
     await setRole(user.id, role);
+    const fresh = await getRawUser(user.id);
     const roles = await realmRoles(user.id);
-    return toUser({ ...user, email, firstName, lastName, attributes: { phone: [phone] } }, roles);
+    return toUser(fresh, roles);
   }
 
   async function resetPassword(userId, password) {
@@ -447,6 +507,9 @@ export function createKeycloakAdmin() {
     if (username !== String(current.username || '').toLowerCase()) {
       await ensureUsernameEditable();
     }
+    if (phone) {
+      await ensurePhoneProfileAttribute();
+    }
 
     const attributes = { ...(current.attributes || {}) };
     if (phone) attributes.phone = [phone];
@@ -497,7 +560,9 @@ export function createKeycloakAdmin() {
   }
 
   return {
+    verifySignedIn,
     verifyAdministrator,
+    ensurePhoneProfileAttribute,
     listUsers,
     createUser,
     updateUser,

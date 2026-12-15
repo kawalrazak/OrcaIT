@@ -434,7 +434,7 @@ function LeadRow({
     autoCloseMs?: number;
   }) => void;
 }) {
-  const { getAccountById, technicianAccounts } = useAccounts();
+  const { accounts, getAccountById, technicianAccounts } = useAccounts();
   const { updateLead, deleteLead } = useLeads();
   const { user } = useAuth();
   const canEdit = hasPermission(user?.permissions, 'editLeads', user?.role);
@@ -454,7 +454,13 @@ function LeadRow({
   const [invoiceAmount, setInvoiceAmount] = useState(String(defaultInvoiceAmount(lead) || ''));
   const [checkoutInvoice, setCheckoutInvoice] = useState<ZellerCheckoutInvoice | null>(null);
 
-  const technician = lead.assignedClientId ? getAccountById(lead.assignedClientId) : undefined;
+  const technician =
+    (lead.assignedClientId ? getAccountById(lead.assignedClientId) : undefined) ||
+    (lead.assignedClientName
+      ? accounts.find(
+          (a) => a.name.trim().toLowerCase() === lead.assignedClientName.trim().toLowerCase(),
+        )
+      : undefined);
 
   const recipient =
     modalTarget === 'technician'
@@ -609,7 +615,7 @@ function LeadRow({
         type: 'error',
         text:
           target === 'technician'
-            ? 'Technician does not have a valid phone number. Add it in Manage Technicians.'
+            ? 'Technician does not have a valid phone number. Add it in Manage Users.'
             : 'Customer does not have a valid Australian mobile number.',
       });
       setModalOpen(true);

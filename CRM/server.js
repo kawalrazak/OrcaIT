@@ -282,6 +282,21 @@ app.get('/api/activity', async (req, res) => {
   }
 });
 
+async function requireSignedIn(req, res) {
+  try {
+    const actor = await keycloakAdmin.verifySignedIn(req.headers.authorization);
+    if (!actor) {
+      res.status(401).json({ ok: false, error: 'Sign-in is required.' });
+      return null;
+    }
+    return actor;
+  } catch (error) {
+    const status = error.status || 502;
+    res.status(status).json({ ok: false, error: error.message || 'Keycloak is unavailable.' });
+    return null;
+  }
+}
+
 async function requireAdmin(req, res) {
   try {
     const actor = await keycloakAdmin.verifyAdministrator(req.headers.authorization);
@@ -301,6 +316,17 @@ function sendKeycloakError(res, error, fallback) {
   const status = error.status || 500;
   res.status(status).json({ ok: false, error: error.message || fallback });
 }
+
+app.get('/api/staff', async (req, res) => {
+  const actor = await requireSignedIn(req, res);
+  if (!actor) return;
+  try {
+    const users = await keycloakAdmin.listUsers();
+    res.json({ ok: true, users });
+  } catch (error) {
+    sendKeycloakError(res, error, 'Could not load staff directory.');
+  }
+});
 
 app.get('/api/users', async (req, res) => {
   const actor = await requireAdmin(req, res);
@@ -974,6 +1000,15 @@ console.log(
 console.log(
   `[sms] provider=${smsSender.provider} sender="${smsSender.sender}" configured=${smsSender.isConfigured()} mock=${smsSender.mockMode}`,
 );
+
+keycloakAdmin
+  .ensurePhoneProfileAttribute()
+  .then((ok) => {
+    if (ok) console.log('[keycloak] user profile "phone" attribute ready');
+  })
+  .catch((err) => {
+    console.warn(`[keycloak] could not verify "phone" profile attribute on startup: ${err.message}`);
+  });
 
 app.listen(port, '0.0.0.0', () => {
   console.log(`CareIT CRM server running on http://0.0.0.0:${port}`);
