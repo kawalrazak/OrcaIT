@@ -155,9 +155,9 @@ const repairPattern =
 const capabilityPattern =
   /\b(will you|can you|do you|would you|are you able|can u|will u|do u guys|can you guys|will you guys|do you guys)\b/i;
 const servicesPattern =
-  /\b(what services|what do you offer|what can you do|services do you|what do you do)\b/i;
+  /\b(what services|your services|list of services|services you offer|what do you offer|what can you do|services do you|what do you do|all services)\b/i;
 const contactPattern =
-  /\b(call|phone|email|contact|speak to|talk to|ring)\b/i;
+  /\b(call|phone|ring|contact|speak to|talk to|human|real person|someone|callback|call back|your email|email address)\b/i;
 const devicePattern = /\b(pc|computer|desktop|laptop|mac|imac|notebook)\b/i;
 const noPowerPattern =
   /\b(not turning on|won't turn on|wont turn on|doesn't turn on|doesnt turn on|won't start|wont start|doesn't start|doesnt start|no power|dead|not powering|power off)\b/i;
@@ -180,6 +180,20 @@ type ReplyTopic =
   | "device"
   | "general";
 
+const ISSUE_TOPICS = new Set<ReplyTopic>([
+  "pc_no_power",
+  "virus",
+  "network",
+  "printer",
+  "email",
+  "slow_pc",
+  "device",
+]);
+
+function isIssueTopic(topic: ReplyTopic | null | undefined): topic is ReplyTopic {
+  return Boolean(topic && ISSUE_TOPICS.has(topic));
+}
+
 function detectIssueTopic(message: string): ReplyTopic | null {
   const text = message.toLowerCase();
 
@@ -188,7 +202,9 @@ function detectIssueTopic(message: string): ReplyTopic | null {
   if (/\b(virus|malware|hacked|ransomware|spyware)\b/.test(text)) return "virus";
   if (/\b(wifi|wi-fi|internet|network|router|broadband)\b/.test(text)) return "network";
   if (/\b(printer|printing)\b/.test(text)) return "printer";
-  if (/\b(email|outlook|gmail)\b/.test(text)) return "email";
+  if (/\b(email|outlook|gmail)\b/.test(text) && !/\b(your email|email address|contact)\b/.test(text)) {
+    return "email";
+  }
   if (/\b(slow|freezing|frozen|lagging)\b/.test(text) && devicePattern.test(text)) return "slow_pc";
   if (devicePattern.test(text)) return "device";
   return null;
@@ -229,10 +245,23 @@ function replyForIssueTopic(
 }
 
 function followUpVariant(topic: ReplyTopic | null) {
-  if (topic === "pc_no_power" || topic === "device" || topic === "repair") {
-    return "Yes, we definitely handle issues like that. Say book when you’re ready and I’ll take your details for a callback.";
+  switch (topic) {
+    case "contact":
+      return `You can reach our team directly on ${ORCA_PHONE_DISPLAY} or ${ORCA_EMAIL}, or say book and we’ll call you back.`;
+    case "services":
+      return "We cover home and business IT support, PC and Mac repairs, Wi‑Fi and NBN, virus removal, email, printers, data recovery, cloud services, and websites. What do you need help with today?";
+    case "pricing":
+    case "repair_pricing":
+      return "Remote support often starts from $99 and on-site work is quoted upfront before we begin. Tell me what’s happening or say book for a quote.";
+    case "pc_no_power":
+    case "device":
+    case "repair":
+      return "Yes, we definitely handle issues like that. Say book when you’re ready and I’ll take your details for a callback.";
+    case "general":
+      return `Not sure where to start? Pick one of the options below, tell me what tech issue you’re having, or call ${ORCA_PHONE_DISPLAY}.`;
+    default:
+      return "Yes, that’s something we can help with. Say book when you’re ready and I’ll pass your details to our team.";
   }
-  return "Yes, that’s something we can help with. Say book when you’re ready and I’ll pass your details to our team.";
 }
 
 function buildBotReply(
@@ -240,15 +269,23 @@ function buildBotReply(
   context: { lastTopic?: ReplyTopic | null; lastReply?: string | null } = {},
 ) {
   const text = message.toLowerCase().trim();
+  const detectedIssue = detectIssueTopic(message);
+  const rememberedIssue = isIssueTopic(context.lastTopic) ? context.lastTopic : null;
+  const issueTopic = detectedIssue || rememberedIssue;
+
   const asksPrice = pricingPattern.test(text);
   const asksRepair = repairPattern.test(text);
   const asksCapability = capabilityPattern.test(text);
-  const asksServices = servicesPattern.test(text) || text === "how much will it cost?";
-  const asksContact = contactPattern.test(text) && !asksRepair && !asksPrice;
-  const issueTopic = detectIssueTopic(message) || context.lastTopic || null;
+  const asksServices =
+    servicesPattern.test(text) || text.includes("what services do you offer");
+  const asksContact =
+    (contactPattern.test(text) || text.includes("can i speak to someone")) &&
+    !asksRepair &&
+    !asksPrice &&
+    !detectedIssue;
 
   let replyText = "";
-  let topic: ReplyTopic = issueTopic || "general";
+  let topic: ReplyTopic = "general";
 
   if (/^(hi|hello|hey|good morning|good afternoon|good evening)\b/.test(text) && text.length < 50) {
     return { text: "Hi! How can I help you today?", topic: "greeting" as const };
@@ -258,48 +295,56 @@ function buildBotReply(
     return { text: "You’re very welcome!", topic: "thanks" as const };
   }
 
-  if (asksRepair && asksPrice) {
+  if (asksServices) {
+    replyText =
+      "We help with PC and Mac repairs, internet and networking, virus removal, email, printers, data recovery, Smart TV setup, broadband, managed IT, cloud services, websites and more.";
+    topic = "services";
+  } else if (asksContact) {
+    replyText = `Call ${ORCA_PHONE_DISPLAY} or email ${ORCA_EMAIL} and our friendly team will help you.`;
+    topic = "contact";
+  } else if (asksRepair && asksPrice) {
     const issueReply = issueTopic ? replyForIssueTopic(issueTopic, { asksPrice: true }) : null;
     replyText =
       issueReply ||
       "Yes, we can repair that. Pricing depends on the fault — remote support often starts from $99, and we’ll give you a clear quote before any on-site work.";
     topic = issueTopic || "repair_pricing";
   } else if (asksPrice) {
+    const issueReply = issueTopic ? replyForIssueTopic(issueTopic, { asksPrice: true }) : null;
     replyText =
+      issueReply ||
       "Pricing depends on the job. Remote support often starts from $99, and on-site or hardware repairs are quoted after we assess the issue.";
-    topic = "pricing";
+    topic = issueTopic || "pricing";
+  } else if (detectedIssue) {
+    replyText =
+      replyForIssueTopic(detectedIssue, { asksPrice: false }) ||
+      "Yes, we can help with that. Say book when you’re ready and I’ll pass your details to our team.";
+    topic = detectedIssue;
   } else if (asksCapability || /\b(will you do|can you do|do you do)\b/.test(text)) {
-    if (issueTopic && !detectIssueTopic(message)) {
+    if (rememberedIssue) {
       replyText =
         "Yes, absolutely — we can help with that. Say book when you’re ready and I’ll pass your details to our team.";
-      topic = issueTopic;
+      topic = rememberedIssue;
     } else {
-      const issueReply = issueTopic ? replyForIssueTopic(issueTopic, { asksPrice: false }) : null;
       replyText =
-        issueReply ||
         "Yes, absolutely — that’s the kind of work we do. Our team can talk through the next steps with you.";
-      topic = issueTopic || "capability";
-    }
-  } else if (issueTopic) {
-    const issueReply = replyForIssueTopic(issueTopic, { asksPrice });
-    if (issueReply) {
-      replyText = issueReply;
-      topic = issueTopic;
+      topic = "capability";
     }
   } else if (asksRepair) {
+    const issueReply = rememberedIssue
+      ? replyForIssueTopic(rememberedIssue, { asksPrice: false })
+      : null;
     replyText =
+      issueReply ||
       "Yes, we repair PCs, Macs, laptops, printers, networks, and more. Tell me what’s going wrong and I can point you in the right direction.";
-    topic = "repair";
-  } else if (asksServices || text.includes("what services do you offer?")) {
-    replyText =
-      "We help with PC and Mac repairs, internet and networking, virus removal, email, printers, data recovery, Smart TV setup, broadband, managed IT, cloud services, websites and more.";
-    topic = "services";
-  } else if (asksContact || text.includes("can i speak to someone?")) {
-    replyText = `Call ${ORCA_PHONE_DISPLAY} or email ${ORCA_EMAIL} and our friendly team will help you.`;
-    topic = "contact";
+    topic = rememberedIssue || "repair";
   } else {
     replyText = `Tell me a bit more about the problem, or say book and I’ll take your details for a callback. You can also call ${ORCA_PHONE_DISPLAY}.`;
-    topic = context.lastTopic || "general";
+    topic = "general";
+  }
+
+  if (!replyText.trim()) {
+    replyText = `Tell me a bit more about the problem, or say book and I’ll take your details for a callback. You can also call ${ORCA_PHONE_DISPLAY}.`;
+    topic = "general";
   }
 
   if (context.lastReply && context.lastReply === replyText) {
@@ -416,14 +461,15 @@ export function OrcaChatbot() {
   }
 
   async function replyAsBot(...texts: string[]) {
-    for (let i = 0; i < texts.length; i += 1) {
+    const nonEmpty = texts.map((t) => t.trim()).filter(Boolean);
+    for (let i = 0; i < nonEmpty.length; i += 1) {
       setIsTyping(true);
       await new Promise((resolve) => {
-        window.setTimeout(resolve, typingDelayMs(texts[i]));
+        window.setTimeout(resolve, typingDelayMs(nonEmpty[i]));
       });
       setIsTyping(false);
-      addMessages({ from: "bot", text: texts[i] });
-      if (i < texts.length - 1) {
+      addMessages({ from: "bot", text: nonEmpty[i] });
+      if (i < nonEmpty.length - 1) {
         await new Promise((resolve) => {
           window.setTimeout(resolve, 280);
         });

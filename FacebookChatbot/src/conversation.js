@@ -165,12 +165,26 @@ const repairPattern =
 const capabilityPattern =
   /\b(will you|can you|do you|would you|are you able|can u|will u|do u guys|can you guys|will you guys|do you guys)\b/i;
 const servicesPattern =
-  /\b(what services|what do you offer|what can you do|services do you|what do you do)\b/i;
+  /\b(what services|your services|list of services|services you offer|what do you offer|what can you do|services do you|what do you do|all services)\b/i;
 const contactPattern =
-  /\b(call|phone|email|contact|speak to|talk to|ring)\b/i;
+  /\b(call|phone|ring|contact|speak to|talk to|human|real person|someone|callback|call back|your email|email address)\b/i;
 const devicePattern = /\b(pc|computer|desktop|laptop|mac|imac|notebook)\b/i;
 const noPowerPattern =
   /\b(not turning on|won't turn on|wont turn on|doesn't turn on|doesnt turn on|won't start|wont start|doesn't start|doesnt start|no power|dead|not powering|power off)\b/i;
+
+const ISSUE_TOPICS = new Set([
+  "pc_no_power",
+  "virus",
+  "network",
+  "printer",
+  "email",
+  "slow_pc",
+  "device",
+]);
+
+function isIssueTopic(topic) {
+  return Boolean(topic && ISSUE_TOPICS.has(topic));
+}
 
 export function detectIssueTopic(message) {
   const text = message.toLowerCase();
@@ -180,7 +194,9 @@ export function detectIssueTopic(message) {
   if (/\b(virus|malware|hacked|ransomware|spyware)\b/.test(text)) return "virus";
   if (/\b(wifi|wi-fi|internet|network|router|broadband)\b/.test(text)) return "network";
   if (/\b(printer|printing)\b/.test(text)) return "printer";
-  if (/\b(email|outlook|gmail)\b/.test(text)) return "email";
+  if (/\b(email|outlook|gmail)\b/.test(text) && !/\b(your email|email address|contact)\b/.test(text)) {
+    return "email";
+  }
   if (/\b(slow|freezing|frozen|lagging)\b/.test(text) && devicePattern.test(text)) return "slow_pc";
   if (devicePattern.test(text)) return "device";
   return null;
@@ -189,7 +205,15 @@ export function detectIssueTopic(message) {
 function followUpVariant(topic, message) {
   const text = message.toLowerCase();
 
-  if (pricingPattern.test(text) || capabilityPattern.test(text)) {
+  if (topic === "contact") {
+    return `You can reach our team directly on ${ORCA_PHONE_DISPLAY} or ${ORCA_EMAIL}, or say book and we’ll call you back.`;
+  }
+
+  if (topic === "services") {
+    return "We cover home and business IT support, PC and Mac repairs, Wi‑Fi and NBN, virus removal, email, printers, data recovery, cloud services, and websites. What do you need help with today?";
+  }
+
+  if (pricingPattern.test(text) || topic === "pricing" || topic === "repair_pricing") {
     return pickOne([
       "Yes — we can help with that. Pricing depends on the fault, but our team will give you a clear quote before any work starts. Say book when you’re ready.",
       "Absolutely, that’s something we handle. We’ll talk you through cost once we know what’s wrong — say book and I’ll pass your details to the team.",
@@ -202,6 +226,8 @@ function followUpVariant(topic, message) {
     case "device":
     case "repair":
       return "Yes, we can take a look at that for you. Say book when you’d like our team to call you back.";
+    case "general":
+      return `Tell me what tech issue you’re having, say book for a callback, or call us on ${ORCA_PHONE_DISPLAY}.`;
     default:
       return pickOne([
         "Sorry if I wasn’t clear — yes, we can help. Say book and I’ll take a few details for our team.",
@@ -245,15 +271,23 @@ function replyForIssueTopic(topic, { asksPrice, asksRepair }) {
 
 export function buildBotReply(message, context = {}) {
   const text = message.toLowerCase().trim();
+  const detectedIssue = detectIssueTopic(message);
+  const rememberedIssue = isIssueTopic(context.lastTopic) ? context.lastTopic : null;
+  const issueTopic = detectedIssue || rememberedIssue;
+
   const asksPrice = pricingPattern.test(text);
   const asksRepair = repairPattern.test(text);
   const asksCapability = capabilityPattern.test(text);
-  const asksServices = servicesPattern.test(text) || text === "what services do you offer?";
-  const asksContact = contactPattern.test(text) && !asksRepair && !asksPrice;
-  const issueTopic = detectIssueTopic(message) || context.lastTopic || null;
+  const asksServices =
+    servicesPattern.test(text) || text.includes("what services do you offer");
+  const asksContact =
+    (contactPattern.test(text) || text.includes("can i speak to someone")) &&
+    !asksRepair &&
+    !asksPrice &&
+    !detectedIssue;
 
   let replyText = "";
-  let topic = issueTopic || "general";
+  let topic = "general";
   let suggestBooking = true;
 
   if (/^(hi|hello|hey|good morning|good afternoon|good evening)\b/.test(text) && text.length < 50) {
@@ -280,44 +314,7 @@ export function buildBotReply(message, context = {}) {
     };
   }
 
-  if (asksRepair && asksPrice) {
-    const issueReply = issueTopic ? replyForIssueTopic(issueTopic, { asksPrice: true, asksRepair: true }) : null;
-    replyText =
-      issueReply ||
-      "Yes, we can repair that. Pricing depends on the fault — remote support often starts from $99, and we’ll give you a clear quote before any on-site work.";
-    topic = issueTopic || "repair_pricing";
-  } else if (asksPrice) {
-    replyText =
-      "Pricing depends on the job. Remote support often starts from $99, and on-site or hardware repairs are quoted after we assess the issue — there’s no surprise charge without your okay.";
-    topic = "pricing";
-  } else if (asksCapability || /\b(will you do|can you do|do you do)\b/.test(text)) {
-    if (issueTopic && !detectIssueTopic(message)) {
-      replyText = pickOne([
-        "Yes, absolutely — we can help with that. Say book when you’re ready and I’ll pass your details to our team.",
-        "Yes, that’s exactly the kind of thing we fix. Say book and I’ll arrange a callback for you.",
-      ]);
-      topic = issueTopic;
-    } else {
-      const issueReply = issueTopic ? replyForIssueTopic(issueTopic, { asksPrice: false, asksRepair: true }) : null;
-      replyText =
-        issueReply ||
-        pickOne([
-          "Yes, absolutely — that’s the kind of work we do. Our team can talk through the next steps with you.",
-          "Yes, we can help with that. Our technicians handle PC and Mac issues like this regularly.",
-        ]);
-      topic = issueTopic || "capability";
-    }
-  } else if (issueTopic) {
-    const issueReply = replyForIssueTopic(issueTopic, { asksPrice, asksRepair });
-    if (issueReply) {
-      replyText = issueReply;
-      topic = issueTopic;
-    }
-  } else if (asksRepair) {
-    replyText =
-      "Yes, we repair PCs, Macs, laptops, printers, networks, and more. Tell me what’s going wrong and I can point you in the right direction.";
-    topic = "repair";
-  } else if (asksServices) {
+  if (asksServices) {
     replyText =
       "We look after PC and Mac repairs, internet and networking, virus removal, email, printers, data recovery, Smart TV setup, broadband, managed IT, cloud, and websites.";
     topic = "services";
@@ -326,17 +323,65 @@ export function buildBotReply(message, context = {}) {
     replyText = `Of course — call us on ${ORCA_PHONE_DISPLAY} or email ${ORCA_EMAIL} and someone from our team will help you.`;
     topic = "contact";
     suggestBooking = false;
+  } else if (asksRepair && asksPrice) {
+    const issueReply = issueTopic
+      ? replyForIssueTopic(issueTopic, { asksPrice: true, asksRepair: true })
+      : null;
+    replyText =
+      issueReply ||
+      "Yes, we can repair that. Pricing depends on the fault — remote support often starts from $99, and we’ll give you a clear quote before any on-site work.";
+    topic = issueTopic || "repair_pricing";
+  } else if (asksPrice) {
+    const issueReply = issueTopic
+      ? replyForIssueTopic(issueTopic, { asksPrice: true, asksRepair: false })
+      : null;
+    replyText =
+      issueReply ||
+      "Pricing depends on the job. Remote support often starts from $99, and on-site or hardware repairs are quoted after we assess the issue — there’s no surprise charge without your okay.";
+    topic = issueTopic || "pricing";
+  } else if (detectedIssue) {
+    replyText =
+      replyForIssueTopic(detectedIssue, { asksPrice: false, asksRepair }) ||
+      "Yes, we can help with that. Say book when you’re ready and I’ll pass your details to our team.";
+    topic = detectedIssue;
+  } else if (asksCapability || /\b(will you do|can you do|do you do)\b/.test(text)) {
+    if (rememberedIssue) {
+      replyText = pickOne([
+        "Yes, absolutely — we can help with that. Say book when you’re ready and I’ll pass your details to our team.",
+        "Yes, that’s exactly the kind of thing we fix. Say book and I’ll arrange a callback for you.",
+      ]);
+      topic = rememberedIssue;
+    } else {
+      replyText = pickOne([
+        "Yes, absolutely — that’s the kind of work we do. Our team can talk through the next steps with you.",
+        "Yes, we can help with that. Our technicians handle PC and Mac issues like this regularly.",
+      ]);
+      topic = "capability";
+    }
+  } else if (asksRepair) {
+    const issueReply = rememberedIssue
+      ? replyForIssueTopic(rememberedIssue, { asksPrice: false, asksRepair: true })
+      : null;
+    replyText =
+      issueReply ||
+      "Yes, we repair PCs, Macs, laptops, printers, networks, and more. Tell me what’s going wrong and I can point you in the right direction.";
+    topic = rememberedIssue || "repair";
   } else {
     replyText = pickOne([
       `I can help with that. Tell me a bit more about the problem, or say book and I’ll take your details for a callback.`,
       `No worries — describe what’s happening and I’ll let you know how we can help, or say book to arrange a callback.`,
     ]);
-    topic = context.lastTopic || "general";
+    topic = "general";
+  }
+
+  if (!replyText.trim()) {
+    replyText = `Tell me a bit more about the problem, or say book and I’ll take your details for a callback. You can also call ${ORCA_PHONE_DISPLAY}.`;
+    topic = "general";
   }
 
   if (context.lastReply && context.lastReply === replyText) {
     replyText = followUpVariant(topic, message);
-    suggestBooking = true;
+    suggestBooking = topic !== "contact";
   }
 
   return { text: replyText, topic, suggestBooking };
