@@ -163,14 +163,30 @@ export function buildLeadMessage(lead: {
   return lines.join('\n');
 }
 
-export async function sendSms(to: string, message: string) {
+export async function sendSms(
+  to: string,
+  message: string,
+  meta?: {
+    leadId?: string;
+    leadName?: string;
+    performedByName?: string;
+    target?: string;
+  },
+) {
   const res = await fetch('/api/send-sms', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ to, message }),
+    body: JSON.stringify({ to, message, ...meta }),
   });
   const body = await res.json();
-  return { ok: res.ok && body.success, error: body.error as string | undefined };
+  return {
+    ok: res.ok && body.success,
+    error: body.error as string | undefined,
+    mock: Boolean(body.mock),
+    sender: body.sender as string | undefined,
+    provider: body.provider as string | undefined,
+    messageId: (body.messageId || body.sid) as string | undefined,
+  };
 }
 
 export async function sendEmail(options: {

@@ -4,13 +4,13 @@ import path from 'path';
 import { existsSync } from 'fs';
 import { fileURLToPath } from 'url';
 import { randomUUID } from 'crypto';
-import twilio from 'twilio';
 import { createLeadsStore } from './leads-db.js';
 import { createZellerInvoicesStore } from './zeller-invoices-db.js';
 import { createActivityLogger } from './activity-log.js';
 import { createKeycloakAdmin } from './keycloak-admin.js';
 import { createPasswordStore } from './password-store.js';
 import { createEmailSender } from './email.js';
+import { createSmsSender } from './sms.js';
 import {
   createCheckoutSession,
   parseZellerWebhookEvent,
@@ -28,6 +28,7 @@ const activityLog = createActivityLogger({ dataDir });
 const keycloakAdmin = createKeycloakAdmin();
 const passwordStore = createPasswordStore({ dataDir });
 const emailSender = createEmailSender();
+const smsSender = createSmsSender();
 const isProduction =
   process.env.NODE_ENV === 'production' ||
   (process.env.NODE_ENV !== 'development' && existsSync(path.join(distPath, 'index.html')));
@@ -249,7 +250,25 @@ app.get('/api/health', (_req, res) => {
     mode: isProduction ? 'production' : 'development',
     storage: 'sqlite',
     csv: path.basename(leadsStore.paths.csvPath),
+    sms: {
+      provider: smsSender.provider,
+      sender: smsSender.sender,
+      configured: smsSender.isConfigured(),
+      mock: smsSender.mockMode,
+    },
   });
+});
+
+app.get('/api/sms/status', async (req, res) => {
+  const actor = await requireAdmin(req, res);
+  if (!actor) return;
+  try {
+    const status = await smsSender.getAccountStatus();
+    return res.json(status);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Unable to check SMS status.';
+    return res.status(error?.status || 502).json({ ok: false, error: message });
+  }
 });
 
 app.get('/api/activity', async (req, res) => {
@@ -698,39 +717,55 @@ app.delete('/api/leads/:id', async (req, res) => {
 });
 
 app.post('/api/send-sms', async (req, res) => {
-  const { to, message } = req.body || {};
+  const { to, message, leadId, leadName, performedByName, target } = req.body || {};
 
   if (!to || !message) {
     return res.status(400).json({ success: false, error: 'Recipient and message are required.' });
   }
 
-  const accountSid = process.env.TWILIO_ACCOUNT_SID || '';
-  const authToken = process.env.TWILIO_AUTH_TOKEN || '';
-  const fromNumber = process.env.TWILIO_PHONE_NUMBER || process.env.TWILIO_FROM_NUMBER || '';
-
-  if (!accountSid || !authToken || !fromNumber) {
-    if (process.env.TWILIO_MOCK_MODE === 'true') {
-      return res.json({ success: true, mock: true, message: 'SMS simulated successfully in mock mode.' });
-    }
-
-    return res.status(500).json({
-      success: false,
-      error: 'SMS is not configured. Set TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, and TWILIO_PHONE_NUMBER in .env',
-    });
-  }
+  const normalizedTarget = asString(target).toLowerCase();
+  const action =
+    normalizedTarget === 'invoice'
+      ? 'invoice.sms'
+      : normalizedTarget === 'technician'
+        ? 'technician.sms'
+        : normalizedTarget === 'customer' || normalizedTarget === 'quote'
+          ? 'quote.sms'
+          : 'sms.send';
+  const customRef = leadId ? `${asString(leadId)}:${normalizedTarget || 'sms'}` : undefined;
+  const actorName = asString(performedByName) || 'Unknown';
 
   try {
-    const client = twilio(accountSid, authToken);
-    const result = await client.messages.create({
-      body: message,
-      from: fromNumber,
-      to,
+    const result = await smsSender.sendSms({ to, message, customRef });
+    await activityLog.log({
+      action,
+      success: true,
+      leadId: asString(leadId),
+      leadName: asString(leadName),
+      accountName: asString(leadName),
+      performedByName: actorName,
+      source: result.provider,
+      sender: result.sender,
+      messageId: result.messageId || '',
+      cost: result.cost,
+      summary: `${actorName} sent ${normalizedTarget || 'SMS'} message to ${asString(to)} via ${result.sender}${result.mock ? ' (mock)' : ''}`,
     });
-
-    return res.json({ success: true, sid: result.sid, mock: false });
+    return res.json(result);
   } catch (error) {
     const errMessage = error instanceof Error ? error.message : 'Unable to send SMS.';
-    return res.status(500).json({ success: false, error: errMessage });
+    const status = error?.status || 500;
+    await activityLog.log({
+      action,
+      success: false,
+      leadId: asString(leadId),
+      leadName: asString(leadName),
+      accountName: asString(leadName),
+      performedByName: actorName,
+      source: smsSender.provider,
+      sender: smsSender.sender,
+      error: errMessage,
+    });
+    return res.status(status).json({ success: false, error: errMessage });
   }
 });
 
@@ -935,6 +970,9 @@ console.log(`[zeller] invoices: ${zellerInvoicesStore.paths.dbPath}`);
 console.log(`[activity] log: ${activityLog.paths.logPath}`);
 console.log(
   `[email] from=${emailSender.from} configured=${emailSender.isConfigured()} mock=${emailSender.mockMode}`,
+);
+console.log(
+  `[sms] provider=${smsSender.provider} sender="${smsSender.sender}" configured=${smsSender.isConfigured()} mock=${smsSender.mockMode}`,
 );
 
 app.listen(port, '0.0.0.0', () => {

@@ -151,17 +151,17 @@ Client opens: `https://crm.yourdomain.com`
 
 ---
 
-## SMS (Send Quote / Technician)
+## SMS (Mobile Message — Send Quote / Technician / Invoice)
 
-To send real SMS, set in `.env`:
+To send real SMS via Mobile Message (`https://api.mobilemessage.com.au`), set in `CRM/.env`:
 ```
-TWILIO_ACCOUNT_SID=...
-TWILIO_AUTH_TOKEN=...
-TWILIO_PHONE_NUMBER=+61...
-TWILIO_MOCK_MODE=false
+MOBILE_MESSAGE_USERNAME=your_api_username
+MOBILE_MESSAGE_PASSWORD=your_api_password
+MOBILE_MESSAGE_SENDER=ORCA IT
+SMS_MOCK_MODE=false
 ```
 
-Restart the server after changing `.env`.
+Restart (or rebuild) the CRM service after changing `.env`.
 
 ---
 

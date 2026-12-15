@@ -689,7 +689,12 @@ function LeadRow({
     setResult(null);
 
     try {
-      const response = await sendSms(normalized, message.trim());
+      const response = await sendSms(normalized, message.trim(), {
+        leadId: lead.id,
+        leadName: lead.name,
+        performedByName: user?.name || user?.username || 'Admin',
+        target: modalTarget,
+      });
       if (response.ok) {
         if (modalTarget === 'technician') {
           updateLead(lead.id, { sentStatus: 'SENT', sentToTechnician: true });
@@ -699,14 +704,16 @@ function LeadRow({
           updateLead(lead.id, { sentStatus: 'SENT', sentToCustomer: true });
         }
 
+        const viaLabel = response.sender ? ` via ${response.sender}` : '';
+        const mockSuffix = response.mock ? ' (mock mode)' : '';
         setResult({
           type: 'success',
           text:
             modalTarget === 'technician'
-              ? 'Message sent to technician successfully.'
+              ? `Message sent to technician successfully${viaLabel}${mockSuffix}.`
               : modalTarget === 'invoice'
-                ? 'Invoice SMS with Zeller pay link sent successfully.'
-                : 'Quote sent to customer successfully.',
+                ? `Invoice SMS with Zeller pay link sent successfully${viaLabel}${mockSuffix}.`
+                : `Quote sent to customer successfully${viaLabel}${mockSuffix}.`,
         });
         if (modalTarget !== 'invoice') {
           setTimeout(closeModal, 1500);
